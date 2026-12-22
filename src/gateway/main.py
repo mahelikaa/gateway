@@ -34,9 +34,23 @@ def get_upstream(request: Request) -> httpx.AsyncClient:
 
 
 async def relay(client: httpx.AsyncClient, n_tokens: int) -> AsyncIterator[str]:
-    async for event in stream_upstream(client, n_tokens):
-        name = None if event.name == "message" else event.name
-        yield sse_event(event.data, event=name)
+    finished = False
+    code = "provider_cut_stream"
+    try:
+        async for event in stream_upstream(client, n_tokens):
+            finished = event.name == "done"
+            name = None if event.name == "message" else event.name
+            yield sse_event(event.data, event=name)
+    except httpx.TimeoutException:
+        code = "provider_timeout"
+    except httpx.ConnectError:
+        code = "provider_unreachable"
+    except httpx.HTTPStatusError:
+        code = "provider_error_status"
+    except httpx.HTTPError:
+        code = "provider_cut_stream"
+    if not finished:
+        yield sse_event({"code": code}, event="error")
 
 
 @app.get("/health")
