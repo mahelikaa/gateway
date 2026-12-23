@@ -1,4 +1,7 @@
+import asyncio
+import logging
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -10,6 +13,10 @@ from pydantic import BaseModel, Field
 
 from gateway.sse import sse_event
 from gateway.upstream import stream_upstream
+
+logging.basicConfig()
+logger = logging.getLogger("gateway")
+logger.setLevel(logging.INFO)
 
 PROVIDER_URL = os.environ.get("PROVIDER_URL", "http://127.0.0.1:8001")
 
@@ -34,23 +41,35 @@ def get_upstream(request: Request) -> httpx.AsyncClient:
 
 
 async def relay(client: httpx.AsyncClient, n_tokens: int) -> AsyncIterator[str]:
-    finished = False
-    code = "provider_cut_stream"
+    started = time.perf_counter()
+    ttft_ms = None
+    tokens = 0
+    outcome = "provider_cut_stream"
     try:
         async for event in stream_upstream(client, n_tokens):
-            finished = event.name == "done"
+            if event.name == "message":
+                tokens += 1
+                if ttft_ms is None:
+                    ttft_ms = round((time.perf_counter() - started) * 1000)
+            elif event.name == "done":
+                outcome = "ok"
             name = None if event.name == "message" else event.name
             yield sse_event(event.data, event=name)
+    except (asyncio.CancelledError, GeneratorExit):
+        outcome = "client_disconnected"
+        raise
     except httpx.TimeoutException:
-        code = "provider_timeout"
+        outcome = "provider_timeout"
     except httpx.ConnectError:
-        code = "provider_unreachable"
+        outcome = "provider_unreachable"
     except httpx.HTTPStatusError:
-        code = "provider_error_status"
+        outcome = "provider_error_status"
     except httpx.HTTPError:
-        code = "provider_cut_stream"
-    if not finished:
-        yield sse_event({"code": code}, event="error")
+        outcome = "provider_cut_stream"
+    finally:
+        logger.info("chat outcome=%s ttft_ms=%s tokens=%d", outcome, ttft_ms, tokens)
+    if outcome != "ok":
+        yield sse_event({"code": outcome}, event="error")
 
 
 @app.get("/health")

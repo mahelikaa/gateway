@@ -1,26 +1,14 @@
-import asyncio
-
 import httpx
 import pytest
 import pytest_asyncio
-import uvicorn
 
 from gateway.main import relay
 from gateway.provider_app import app as provider_app
 
 
 @pytest_asyncio.fixture
-async def provider_url():
-    config = uvicorn.Config(provider_app, port=0, log_level="critical")
-    server = uvicorn.Server(config)
-    task = asyncio.create_task(server.serve())
-    while not server.started:
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    server.force_exit = True
-    await task
+async def provider_url(run_server):
+    return await run_server(provider_app)
 
 
 @pytest.mark.parametrize(
