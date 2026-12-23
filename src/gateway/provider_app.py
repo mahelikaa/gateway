@@ -6,7 +6,7 @@ from enum import StrEnum
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
-from gateway.mock_provider import stream_reply
+from gateway.mock_provider import Speed, stream_reply
 from gateway.sse import sse_event
 
 
@@ -20,6 +20,10 @@ class Fault(StrEnum):
 HANG_S = 30.0
 TOKENS_BEFORE_FAULT = 3
 DEFAULT_FAULT = Fault(os.environ["FAULT"]) if "FAULT" in os.environ else None
+SPEED = Speed(
+    first_token_s=float(os.environ.get("FIRST_TOKEN_S", "0.4")),
+    jitter=float(os.environ.get("JITTER", "0.2")),
+)
 
 app = FastAPI(title="mock-provider")
 
@@ -28,7 +32,7 @@ async def events(n_tokens: int, fault: Fault | None) -> AsyncIterator[str]:
     if fault == Fault.SLOW_START:
         await asyncio.sleep(HANG_S)
     sent = 0
-    async for token in stream_reply(n_tokens):
+    async for token in stream_reply(n_tokens, SPEED):
         if sent == TOKENS_BEFORE_FAULT and fault == Fault.STALL:
             await asyncio.sleep(HANG_S)
         if sent == TOKENS_BEFORE_FAULT and fault == Fault.CUT_STREAM:
